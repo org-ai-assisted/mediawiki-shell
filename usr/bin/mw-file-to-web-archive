@@ -11,8 +11,15 @@ shopt -s inherit_errexit
 shopt -s shift_verbose
 export LC_ALL=C
 
+# shellcheck source=../../../helper-scripts/usr/libexec/helper-scripts/check_runtime.bsh
+source "${HELPER_SCRIPTS_PATH:-}"/usr/libexec/helper-scripts/check_runtime.bsh || true
+if ! declare -F was_executed >/dev/null; then
+   printf '%s\n' "$0: ERROR: cannot source check_runtime.bsh!" >&2
+   exit 1
+fi
+
 # shellcheck source=../share/mediawiki-shell/common
-source /usr/share/mediawiki-shell/common
+source "${MEDIAWIKI_SHELL_COMMON:-/usr/share/mediawiki-shell/common}"
 
 archive_check() {
   stecho "Checking if already archived by asking web archive... https://web.archive.org/web/$1"
@@ -20,27 +27,26 @@ archive_check() {
   curl_http_status_code="$(${curl} "${curl_web_archive_opts[@]}" "https://web.archive.org/web/$1")" || true
   curl_output="$(stcat "${TMPFOLDER}/webarchive/curl-output-temp")"
 
+  ## Check for a web archive memento 'location:' header before checking status.
+  ## The status code will be the code the archiver got when archiving the page.
+  location_line="$(grep --ignore-case --max-count=1 --extended-regexp -- '^location:[[:space:]]+https://web\.archive\.org/web/' <<< "${curl_output}" || true)"
+  if [ -n "${location_line}" ]; then
+    link="$(grep --ignore-case --only-matching --extended-regexp -- 'https://web\.archive\.org/web/[^[:space:][:cntrl:]]+' <<< "${location_line}" | head -n1 || true)"
+    printf '%s\n' "Already archived according to the web archive. curl_http_status_code: '${curl_http_status_code}'"
+    printf '%s\n' "$1" "${link}" | tee -a -- "${TMPFOLDER}/webarchive/already-archived.txt"
+    return 0
+  fi
+
+  ## No memento, the status code will be the web archive's own control
+  ## response.
   if [ "${curl_http_status_code}" = "403" ]; then
     printf '%s\n' "Excluded from web archive."
     stecho "$1" | tee -a -- "${TMPFOLDER}/webarchive/already-known-excluded.txt"
     return 0
   fi
 
-  if [ "${curl_http_status_code}" = "404" ]; then
-    printf '%s\n' "Down according to web archive. curl_http_status_code: '${curl_http_status_code}'"
-    stecho "$1" | tee -a -- "${TMPFOLDER}/webarchive/already-known-down.txt"
-    return 0
-  fi
-
-  location="$(grep -- '^location:' <<<"${curl_output}")"
-  link="$(awk '{ print $2 }' <<<"${location}")"
-  # shellcheck disable=SC2076
-  if [[ "${link}" =~ "https://web.archive.org/web/" ]]; then
-    printf '%s\n' "Already archived according to the web archive. curl_http_status_code: '${curl_http_status_code}'"
-    printf '%s\n' "$1" "${link}" | tee -a -- "${TMPFOLDER}/webarchive/already-archived.txt"
-    return 0
-  fi
-
+  ## No memento (typically 404 from /web/<url>) means the web archive holds no
+  ## snapshot.
   printf '%s\n' "Not yet archived. curl_http_status_code: ${curl_http_status_code} | curl_output:"
   printf '%s\n' "${curl_output}"
   return 1
@@ -52,11 +58,12 @@ archive_save() {
   curl_http_status_code="$(curl_run "${curl_web_archive_opts[@]}" "https://web.archive.org/save/$1")" || true
   curl_output="$(stcat "${TMPFOLDER}/webarchive/curl-output-temp")"
 
-  if [ "${curl_http_status_code}" = "302" ]; then
+  ## Same memento check as archive_check.
+  location_line="$(grep --ignore-case --max-count=1 --extended-regexp -- '^location:[[:space:]]+https://web\.archive\.org/web/' <<< "${curl_output}" || true)"
+  if [ -n "${location_line}" ]; then
+    link="$(grep --ignore-case --only-matching --extended-regexp -- 'https://web\.archive\.org/web/[^[:space:][:cntrl:]]+' <<< "${location_line}" | head -n1 || true)"
     printf '%s\n' "Archived. Web archive reported that archiving succeeded."
-    location="$(grep -- '^location:' <<<"${curl_output}")"
-    link="$(awk -- '{ print $2 }' <<<"${location}")"
-    printf '%s\n' "${link}"
+    printf '%s\n' "$1" "${link}" | tee -a -- "${TMPFOLDER}/webarchive/already-archived.txt"
     return 0
   fi
 
@@ -95,61 +102,67 @@ Example:
   exit 1
 }
 
-if [[ -z "${1-}" || "${1-}" =~ (-h|--help) ]]; then
-  usage
-fi
-not_as_root
-
-[[ -v wait_if_too_many_requests ]] || wait_if_too_many_requests=10
-[[ -v curl_web_archive_opts ]] || curl_web_archive_opts=(
-   "--output" "${TMPFOLDER}/webarchive/curl-output-temp"
-   "--silent"
-   "--no-progress-meter"
-   "--retry-connrefused"
-   "--head"
-   "--location"
-   "-w" "%{http_code}"
-)
-
-mkdir --parents -- "${TMPFOLDER}/webarchive"
-touch -- "${TMPFOLDER}/webarchive/already-archived.txt"
-touch -- "${TMPFOLDER}/webarchive/already-known-down.txt"
-
-log info "See results on '${TMPFOLDER}/webarchive/already-archived.txt' and '${TMPFOLDER}/webarchive/already-known-down.txt'"
-
-file_name="${TMPFOLDER}/wiki-links/links-sorted.txt"
-test -r "${file_name}"
-total="$(awk -- 'END {print NR}' "${file_name}")"
-counter=0
-
-while IFS= read -r word; do
-  if [ -z "${word}" ]; then
-    continue
+main() {
+  if [ -z "${1-}" ] || [ "${1-}" = '-h' ] || [ "${1-}" = "--help" ]; then
+    usage
   fi
-  (( counter++ )) || true
-  printf '%s\n' "${counter} / ${total} | word: '${word}'"
-  printf '%s\n' "Checking if already archived in locally cached file..."
+  not_as_root
 
-  do_skip=""
-  for cached_file in "${TMPFOLDER}"/webarchive/already-*; do
-    if ! [ -f "${cached_file}" ]; then
+  [[ -v wait_if_too_many_requests ]] || wait_if_too_many_requests=10
+  [[ -v curl_web_archive_opts ]] || curl_web_archive_opts=(
+    "--output" "${TMPFOLDER}/webarchive/curl-output-temp"
+    "--silent"
+    "--no-progress-meter"
+    "--retry-connrefused"
+    "--head"
+    "--location"
+    "-w" "%{http_code}"
+  )
+
+  mkdir --parents -- "${TMPFOLDER}/webarchive"
+  touch -- "${TMPFOLDER}/webarchive/already-archived.txt"
+  touch -- "${TMPFOLDER}/webarchive/already-known-down.txt"
+
+  log info "See results on '${TMPFOLDER}/webarchive/already-archived.txt' and '${TMPFOLDER}/webarchive/already-known-down.txt'"
+
+  file_name="${TMPFOLDER}/wiki-links/links-sorted.txt"
+  test -r "${file_name}"
+  total="$(awk -- 'END {print NR}' "${file_name}")"
+  counter=0
+
+  while IFS= read -r word; do
+    if [ -z "${word}" ]; then
       continue
     fi
-    if grep --fixed-strings -- "${word}" "${cached_file}" >/dev/null 2>&1; then
-      printf '%s\n' "Already locally cached file status. cached_file: '${cached_file}'"
-      do_skip=true
-    fi
-  done
-  if [ "${do_skip}" = "true" ]; then
-    continue
-  fi
+    (( counter++ )) || true
+    printf '%s\n' "${counter} / ${total} | word: '${word}'"
+    printf '%s\n' "Checking if already archived in locally cached file..."
 
-  for _ in {1..60}; do
-    if archive_check "${word}" || archive_save "${word}"; then
-      break
+    do_skip=""
+    for cached_file in "${TMPFOLDER}"/webarchive/already-*; do
+      if ! [ -f "${cached_file}" ]; then
+        continue
+      fi
+      if grep --fixed-strings -- "${word}" "${cached_file}" >/dev/null 2>&1; then
+        printf '%s\n' "Already locally cached file status. cached_file: '${cached_file}'"
+        do_skip=true
+      fi
+    done
+    if [ "${do_skip}" = "true" ]; then
+      continue
     fi
-    sleep "${wait_if_too_many_requests}"
-  done
 
-  printf '%s\n' ""
-done <"${file_name}"
+    for _ in {1..60}; do
+      if archive_check "${word}" || archive_save "${word}"; then
+        break
+      fi
+      sleep "${wait_if_too_many_requests}"
+    done
+
+    printf '%s\n' ""
+  done <"${file_name}"
+}
+
+if was_executed "${BASH_SOURCE[0]}"; then
+  main "$@"
+fi
