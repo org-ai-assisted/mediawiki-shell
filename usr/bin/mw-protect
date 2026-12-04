@@ -120,20 +120,19 @@ log info "Network for protect page ok."
 
 test -r "${TMPFOLDER}/protect-result.json"
 
-## FIXME: Sanitizing JSON before handing to jq is prohibited, see Bash
-## style guide rule R-140. Sanitize after parsing with jq.
-protect_result_output="$(stcat "${TMPFOLDER}/protect-result.json")"
-
+## jq parses the raw file (R-140: the parser is the schema validator; do not
+## sanitize before it).
+##
 ## Success: the response carries a '.protect' object (title, reason,
 ## protections). Re-applying the same protection is idempotent and also
 ## returns '.protect', so callers need not special-case already-protected
 ## pages.
-if jq -e '.protect' <<<"${protect_result_output}" >/dev/null 2>&1; then
+if jq -e '.protect' -- "${TMPFOLDER}/protect-result.json" >/dev/null 2>&1; then
   log info "Protect page success."
   exit 0
 fi
 
-error_code="$(jq -r '.error.code // empty' <<<"${protect_result_output}")"
+error_code="$(jq -r '.error.code // empty' -- "${TMPFOLDER}/protect-result.json")"
 
 ## Login expired or the account lacks the 'protect' right: exit 254 so that
 ## batch callers (mw-protect-list) can re-login and retry, matching the
@@ -142,5 +141,5 @@ if [ "${error_code}" = "permissiondenied" ]; then
   die 254 "permissiondenied"
 fi
 
-jq . <<<"${protect_result_output}" | stcat >&2
+jq . -- "${TMPFOLDER}/protect-result.json" | stcat >&2
 die 1 "Protect page error. error_code: '${error_code:-unknown}'"
