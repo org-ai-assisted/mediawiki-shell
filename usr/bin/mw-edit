@@ -133,16 +133,15 @@ log info "Network for edit page ok."
 
 test -r "${TMPFOLDER}/edit-result.json"
 
-## FIXME: Sanitizing JSON before handing to jq is prohibited, see Bash
-## style guide rule R-140. Sanitize after parsing with jq.
-edit_result_output="$(stcat "${TMPFOLDER}/edit-result.json")"
-
-edit_result_jq="$(jq -r ".edit.result" <<<"${edit_result_output}")"
+## jq parses the raw file (R-140: the parser is the schema validator; do not
+## sanitize before it). The error dump re-reads the file and sanitizes the
+## pretty-printed output for the terminal via stcat.
+edit_result_jq="$(jq -r '.edit.result' -- "${TMPFOLDER}/edit-result.json")"
 
 if [ "${edit_result_jq}" = "Success" ]; then
   log info "Edit page success."
   exit 0
 fi
 
-jq . <<<"${edit_result_output}" | stcat >&2
+jq . -- "${TMPFOLDER}/edit-result.json" | stcat >&2
 die 1 "Edit page error."
