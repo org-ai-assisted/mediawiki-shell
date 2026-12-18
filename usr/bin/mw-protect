@@ -120,9 +120,6 @@ log info "Network for protect page ok."
 
 test -r "${TMPFOLDER}/protect-result.json"
 
-## jq parses the raw file (R-140: the parser is the schema validator; do not
-## sanitize before it).
-##
 ## Success: the response carries a '.protect' object (title, reason,
 ## protections). Re-applying the same protection is idempotent and also
 ## returns '.protect', so callers need not special-case already-protected

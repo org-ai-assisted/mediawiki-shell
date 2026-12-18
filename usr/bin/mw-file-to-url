@@ -65,9 +65,6 @@ curl_run \
 
 log info "Network for imageinfo ok."
 
-## jq parses the raw file (R-140: the parser is the schema validator; do not
-## sanitize before it).
-##
 ## example error response:
 ## {"error":{"code":"internal_api_error_DBConnectionError","info":"[98c54e341525482101c71b32] Caught exception of type Wikimedia\\Rdbms\\DBConnectionError","errorclass":"Wikimedia\\Rdbms\\DBConnectionError"}}
 

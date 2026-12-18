@@ -112,9 +112,6 @@ log info "Network for delete page ok."
 
 test -r "${TMPFOLDER}/delete-result.json"
 
-## jq parses the raw file (R-140: the parser is the schema validator; do not
-## sanitize before it).
-##
 ## Success: the response carries a '.delete' object (logid, title, reason).
 if jq -e '.delete' -- "${TMPFOLDER}/delete-result.json" >/dev/null 2>&1; then
   log info "Delete page success."
