@@ -131,26 +131,26 @@ log info "Network for file upload ok."
 
 test -r "${TMPFOLDER}/upload-result.json"
 
-## FIXME: Sanitizing JSON before handing to jq is prohibited, see Bash
-## style guide rule R-140. Sanitize after parsing with jq.
-edit_result_output="$(stcat "${TMPFOLDER}/upload-result.json")"
-if [ "$(jq -r ".error.code" <<<"${edit_result_output}")" = "fileexists-no-change" ]; then
+## jq parses the raw file (R-140: the parser is the schema validator; do not
+## sanitize before it). The error dump re-reads the file and sanitizes the
+## pretty-printed output for the terminal via stcat.
+if [ "$(jq -r '.error.code' -- "${TMPFOLDER}/upload-result.json")" = "fileexists-no-change" ]; then
   log info "Upload file success."
   exit 0
 fi
 
-edit_result_jq="$(jq -r ".edit.result" <<<"${edit_result_output}")"
+edit_result_jq="$(jq -r '.edit.result' -- "${TMPFOLDER}/upload-result.json")"
 if [ "${edit_result_jq}" = "Success" ]; then
   log info "Upload (edit) file success."
   exit 0
 fi
 
-upload_result_jq="$(jq -r ".upload.result" <<<"${edit_result_output}")"
+upload_result_jq="$(jq -r '.upload.result' -- "${TMPFOLDER}/upload-result.json")"
 if [ "${upload_result_jq}" = "Success" ]; then
   log info "Upload (upload) file success."
   exit 0
 fi
 
 log error "Check result on the file: ${TMPFOLDER}/upload-result.json"
-jq . <<<"${edit_result_output}" | stcat >&2
+jq . -- "${TMPFOLDER}/upload-result.json" | stcat >&2
 die 1 "Upload file error."

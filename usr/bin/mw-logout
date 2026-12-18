@@ -55,14 +55,17 @@ curl_run \
   --request "POST" \
   "${WIKI_API}?action=logout&format=json"
 
-if [ "$(stcat "${TMPFOLDER}/logout.json")" = "{}" ] || \
+## jq parses the raw file (R-140: the parser is the schema validator; do not
+## sanitize before it). A successful logout returns the empty object '{}';
+## compare jq's canonical compact form. 'result'/'reason' are sanitized by
+## die -> log before display.
+if [ "$(jq -c . -- "${TMPFOLDER}/logout.json")" = "{}" ] || \
   [ "$(jq --raw-output '.warnings.logout."*"' -- "${TMPFOLDER}/logout.json")" \
   = "You must be logged in." ]; then
   log info "OK, logged out."
   exit 0
 fi
 
-logout_json="$(stcat "${TMPFOLDER}/logout.json")"
-result="$(jq -r .result <<<"${logout_json}")"
-reason="$(jq -r .reason <<<"${logout_json}")"
+result="$(jq -r '.result' -- "${TMPFOLDER}/logout.json")"
+reason="$(jq -r '.reason' -- "${TMPFOLDER}/logout.json")"
 die 1 "Logout failed: ${result}: ${reason}"
