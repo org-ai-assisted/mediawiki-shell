@@ -1,9 +1,13 @@
-#!/usr/bin/python3 -su
+#!/usr/bin/python3 -Bsu
 
 ## Copyright (C) 2025 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
 
 # pylint: disable=invalid-name,missing-module-docstring
+
+## Shell-invocation guard. '$0' is not escaped on purpose: only the account that
+## runs the script chooses it (same principal, out of scope in Threat model C).
+"exec" "bash" "-c" "printf '%s\n' '$0: ERROR: Do not execute this script with bash!' >&2; exit 1"
 
 import sys
 import urllib.parse
